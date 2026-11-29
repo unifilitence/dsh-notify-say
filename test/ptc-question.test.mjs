@@ -167,12 +167,24 @@ test('P6: notifyOnQuestion=false 时 PTC 提问也不播（开关仍然生效）
   assert.deepEqual(kinds, [], `关掉提问提醒后不得播报，实际 ${JSON.stringify(kinds)}`);
 });
 
-test('P7: 子代理会话里 PTC 提问默认不播（subagents=false 门仍生效）', { skip: SKIP }, async () => {
+test('P7: 子代理会话里 PTC 提问**默认要播**（v0.6.2 起穿透 subagents=false）', { skip: SKIP }, async () => {
   const sess = mkSession('ptc-child-1', { origin: 'subagent', parentSession: 'ptc-main-1' });
-  const kinds = await withPlugin({}, (ctx) => {
+  const kinds = await withPlugin({ subagents: false }, (ctx) => {
     ctx.emit('session/event', sess, ptcStart('root-7:ptc:1', 'ask_user_question', ASK));
   });
-  assert.deepEqual(kinds, [], `子代理的提问默认不播，实际 ${JSON.stringify(kinds)}`);
+  // v0.6.2 语义变更（原断言是 deepEqual(kinds, [])）：
+  // 子代理提问 → 它自己卡住等人，主会话又在空闲门里等它 → 两边互等，用户听不见。
+  // 「卡住等人的信号必须立刻喊」，只有 completed 才受 subagents=false 约束。
+  assert.deepEqual(kinds, ['question'],
+    `子代理的提问必须播（否则死锁且无声），实际 ${JSON.stringify(kinds)}`);
+});
+
+test('P7b: 子代理提问仍受 notifyOnQuestion 开关约束（穿透不等于无视开关）', { skip: SKIP }, async () => {
+  const sess = mkSession('ptc-child-2', { origin: 'subagent', parentSession: 'ptc-main-1' });
+  const kinds = await withPlugin({ subagents: false, notifyOnQuestion: false }, (ctx) => {
+    ctx.emit('session/event', sess, ptcStart('root-7b:ptc:1', 'ask_user_question', ASK));
+  });
+  assert.deepEqual(kinds, [], `关掉提问提醒后仍不得播，实际 ${JSON.stringify(kinds)}`);
 });
 
 test('P8: 顶层 tool/call 路径没被改坏（回归）', { skip: SKIP }, async () => {

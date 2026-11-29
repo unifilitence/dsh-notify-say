@@ -350,3 +350,41 @@ test('K23: quietBackoffMs —— 上限 500ms 且不超过静默期本身', () =
   assert.equal(quietBackoffMs(-1), 0, '负数按关闭处理');
   assert.equal(quietBackoffMs(60000), 500, '上限 60 秒时退避仍是 500（不许跟着变长）');
 });
+
+test('K24: longRunningReminderSeconds 五处登记齐全（漏一处 = 配了不生效 / 保存被静默丢弃）', () => {
+  const store = readFileSync(join(ROOT, 'lib/config-store.js'), 'utf8');
+  const schema = readFileSync(join(ROOT, 'lib/config-schema.js'), 'utf8');
+
+  // ① FIELD_DEFAULTS —— readConfig 只遍历 Object.keys(FIELD_DEFAULTS)，
+  //    不进这里 schema 层永远读不到默认值（且键数断言会红）。
+  assert.match(schema, /^\s*longRunningReminderSeconds:\s*0,?\s*$/m,
+    'config-schema.js 的 FIELD_DEFAULTS 必须有它（默认 0 = 关闭）');
+  // ② zod 段 —— 不进这里设置页拿不到字段，前端下拉无从渲染。
+  assert.match(schema, /longRunningReminderSeconds:\s*z\.number\(\)/,
+    'config-schema.js 的 zod 段必须声明它');
+  // ③ RULES 白名单 —— 不在白名单的键保存时被 sanitize 静默丢弃（用户改了刷新就没了）。
+  assert.match(store, /^\s*longRunningReminderSeconds:\s*\(v\)/m,
+    'config-store.js 的 RULES 必须收这个键，否则保存时被静默丢弃');
+  // ④ describe() —— 不进这里改了它"配置变更签名"不变、日志不打印。
+  assert.match(store, /longRunningReminderSeconds:\s*Math\.round/,
+    'config-store.js 的 describe() 要回传它，否则改了不落日志');
+  // ⑤ effectiveForClient —— 不进这里前端 GET 拿不到当前值（下拉显示错的值）。
+  assert.match(INDEX, /longRunningReminderSeconds:\s*Math\.round/,
+    'effectiveForClient 必须映射它，否则设置页读不到当前值');
+  // ⑥ normalizeConfig —— 服务端真正生效的那一份（秒 → 毫秒）。
+  assert.match(INDEX, /out\.longRunningReminderMs\s*=/,
+    'normalizeConfig 必须算 longRunningReminderMs，否则配了也不生效');
+  // ⑦ DEFAULTS 由 FIELD_DEFAULTS 派生（单一事实源，别再手写一个字面量 0）。
+  assert.match(INDEX, /longRunningReminderMs:\s*FIELD_DEFAULTS\.longRunningReminderSeconds\s*\*\s*1000/,
+    'DEFAULTS 的毫秒默认值必须由 FIELD_DEFAULTS 派生');
+
+  // ⑧ 解耦本身：进度提醒必须被阈值守住，且"后台复查"不能被它顺手关掉。
+  const body = fnBody('function onIdleGateTimeout(id) {');
+  assert.match(body, /reminderMsOf\(\)/, '进度提醒必须读 reminderMsOf()，不许直接读 cfg');
+  assert.match(body, /progressNotified/, '进度提醒最多一次（progressNotified 守卫）');
+  assert.match(body, /这不是完成提醒/, '保留既有文案（K6 也依赖它）');
+  // 关掉提醒后仍然要能被复查放行 —— 这是本卡的核心解耦，退回旧写法就是又一次"关提醒=关复查"。
+  assert.match(body, /flushPending\(id, \{ quiet: quietMsOf\(\)/,
+    '关掉进度提醒后，复查查到真空闲仍必须 flushPending 补播完成');
+  assert.match(body, /recheckTimer\s*=/, '超时后必须重挂复查定时器，不许一次性就撂挑子');
+});

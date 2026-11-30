@@ -359,7 +359,14 @@ test('C11: 每个事件开关都带人话说明（尤其 idleGate）', () => {
 
   // 每个 [ 'key', '名称', '说明' ] 元组
   const tuples = [...body.matchAll(/\[\s*'([^']+)'\s*,\s*'([^']+)'\s*,\s*([\s\S]*?)\]/g)];
-  assert.ok(tuples.length >= 8, `应有至少 8 个开关，实际 ${tuples.length}`);
+  // v0.7.0：常规 UI 从 8 项收成 6 项（撤掉「被拦截」「已中止」，见 TOGGLES 注释）。
+  // 下限跟着降，但**同时**用下面两条断言锁住"撤掉的那两项不许偷偷回来"，
+  // 避免这条测试变成"随便加几个开关都算过"。
+  assert.ok(tuples.length >= 6, `应有至少 6 个开关，实际 ${tuples.length}`);
+  for (const gone of ['notifyOnBlocked', 'notifyOnAborted']) {
+    assert.ok(!body.includes("'" + gone + "'"),
+      `${gone} 不应再出现在常规 UI（底层键保留，但界面不暴露；见 v0.7.0 注释）`);
+  }
 
   const problems = [];
   for (const t of tuples) {
@@ -464,17 +471,25 @@ test('C13: exports.inject 声明了 slots 依赖', () => {
     "inject 必须包含 'slots'，否则设置页分区可能因激活顺序而永久不出现");
 });
 
-// ── C14: 音源选择器必须存在且五选项齐全 ────────────────────────────────────
+// ── C14: 音源选择器必须存在且四选项齐全 ────────────────────────────────────
 // 用户 2026-10-17 的核心需求："怎么自由怎么来"—— 有人要语音包、有人要系统音、
 // 有人只想听自己的文件、有人干脆不要声音。四种人都要能选。
-test('C14: 设置卡有音源选择器，含全部五种音源', () => {
+//
+// v0.7.0 变更：「不要声音」不再靠音源下拉里的 'none'，而是靠「语音播报」开关。
+// 两个控件都能静音、还能互相矛盾（voice=true + none = 静音）是历史包袱。
+// 老配置里的 'none' 由 normalizeConfig / writeConfig 升级成 voice=false + tts，
+// 下拉从此只保留四个"真·出声方式"。
+test('C14: 设置卡有音源选择器，含全部四种音源（不含 none）', () => {
   const src = readClient();
   // 选择性读取 SOURCES 定义
   const m = src.match(/var SOURCES = \[([\s\S]*?)\n      \]/);
   assert.ok(m, '应能定位 SOURCES 定义');
-  for (const id of ['tts', 'bundled', 'system', 'custom', 'none']) {
+  for (const id of ['tts', 'bundled', 'system', 'custom']) {
     assert.ok(m[1].includes("'" + id + "'"), `音源选择器应包含 ${id}`);
   }
+  // 反向：'none' 不许回来。加回来就等于把"两个静音开关"的坑重挖一遍。
+  assert.ok(!m[1].includes("'none'"),
+    "音源下拉不应再有 'none'（静音统一走「语音播报」开关；见 v0.7.0 静音去重）");
   // 必须有下拉选择控件
   assert.match(src, /apply\(\{ audioSource: e\.target\.value \}/, '选择后应保存 audioSource');
 });
@@ -519,22 +534,26 @@ test('C18: 文件选择失败时给出明确提示而非静默', () => {
 // ── C19: 高级区必须有「按事件覆盖音源」 ────────────────────────────────────
 // 用户 2026-10-17 明确要求："完成想听日语、失败想听系统警告音"。
 // 这必须是可配置的，且放在折叠区（多数人不需要，铺开只会劝退）。
-test('C19: 高级折叠区含五种事件的音源覆盖', () => {
+test('C19: 高级折叠区含四种事件的音源覆盖', () => {
   const src = readClient();
   // 折叠加展开按钮。
   // 文案在 v0.4.53 第一阶段 UI 里从「高级：给每种提醒单独设置」改成
   // 分区标题「高级设置」（+ 分区说明），所以这里断言新文案。
-  // ⚠️ 改的是**文案**，不是行为：下面「五个事件都要有覆盖下拉」的断言原样保留。
+  // ⚠️ 改的是**文案**，不是行为：下面「四种事件都要有覆盖下拉」的断言原样保留。
   assert.match(src, /高级设置/, '应有高级折叠区标题');
   assert.match(src, /advOpen/, '应有展开/收起状态');
   assert.match(src, /function toggleAdv\(\)/, '应有展开/收起的切换动作');
 
-  // 五个事件都要有覆盖下拉
+  // 四种事件都要有覆盖下拉（v0.7.0：Blocked 从常规 UI 撤掉，与 TOGGLES 收拢一致）
   const m = src.match(/var KIND_ROWS = \[([\s\S]*?)\]\s*\n/);
   assert.ok(m, '应能定位 KIND_ROWS');
-  for (const k of ['Done', 'Fail', 'Question', 'Approval', 'Blocked']) {
+  for (const k of ['Done', 'Fail', 'Question', 'Approval']) {
     assert.ok(m[1].includes("'" + k + "'"), `应支持 ${k} 的事件级覆盖`);
   }
+  // 反向锁住：Blocked 不许回到常规 UI。底层 kindSourceBlocked / customFileBlocked
+  // 仍在 config-store 白名单里（老配置照常生效），只是这里不再暴露。
+  assert.ok(!m[1].includes("'Blocked'"),
+    "KIND_ROWS 不应再含 Blocked（底层键保留，常规 UI 不暴露；见 v0.7.0）");
 
   // 写入键名必须与 config-store 白名单一致（kindSourceFail 等）。
   //
@@ -593,52 +612,74 @@ test('C21: 所有状态重建都保留 advOpen，折叠区不会自己收起', (
     '以下状态重建漏了 advOpen，会导致保存后折叠区自己收起：' + JSON.stringify(missing));
 });
 
-// ── C22: 跳转开关必须在 GUI，且不在折叠区里 ────────────────────────────────
+// ── C22: 跳转控件必须在 GUI，且不在折叠区里 ────────────────────────────────
 // 用户 2026-10-17 指出："是否跳回会话好像也还没做，应该也做到 GUI 里面。"
 // 此前只有跳转**逻辑**在读这两个配置键，界面上根本没有开关。
 //
-// 而且要放在**常规区**，不是高级折叠区 —— 它属于大多数人都该看到的设置。
-test('C22: 跳转开关有真控件，且位于高级折叠区之外', () => {
+// v0.7.0：四个并列控件（精准跳 / 后台跳 / 前台也跳 / 多会话跳哪条）收拢成一个
+// 「跳转模式」下拉 + 仅 auto 下展开的二级项。断言跟着改成锁新结构，但**仍然锁住**：
+//   ① 三种模式都真实可写（不是只读）；
+//   ② 二级项只在 auto 下出现；
+//   ③ 整块在常规区（折叠区之前）。
+test('C22: 跳转模式有真控件，且位于高级折叠区之外', () => {
   const src = readClient();
 
-  // 1) 必须有保存逻辑（真控件，而不是仅读配置）
-  assert.match(src, /apply\(\{ jumpWhenBackground: !!e\.target\.checked \}/,
-    '后台跳转应有保存逻辑');
-  assert.match(src, /apply\(\{ jumpWhenForeground: !!e\.target\.checked \}/,
-    '前台跳转应有保存逻辑');
+  // 1) 三种模式必须都能写（真控件，而不是仅读配置）
+  assert.match(src, /function setJumpMode\(mode\)/, '应有「模式 → 字段」的写回函数');
+  assert.match(src, /toastJumpSession: true/, 'click 模式必须能打开精准跳转');
+  assert.match(src, /apply\(\{ toastJumpSession: false, jumpWhenBackground: false, jumpWhenForeground: false \}/,
+    'off 模式必须能同时关掉两个自动跳字段');
+  assert.match(src, /apply\(\{ multiJumpRule: e\.target\.value \}/, '多会话规则必须能保存');
 
-  // 2) 必须有两个独立开关的文案
-  assert.match(src, /在后台完成时跳转/, '应有后台跳转开关文案');
-  assert.match(src, /窗口就在眼前时也跳转/, '应有前台跳转开关文案');
+  // 2) 三种模式都必须有面向用户的名字
+  for (const label of ['点哪条通知，就跳到哪条会话', '切回窗口时，自动跳到那条会话', '都不跳，靠侧栏绿点自己看']) {
+    assert.match(src, new RegExp(label), `应有跳转模式选项文案「${label}」`);
+  }
 
-  // 3) 位置：必须在 `if (advOpen)` 之前（常规区），不能被折叠遮住
+  // 3) 二级项只能出现在 auto 分支里：`if (jumpMode === 'auto')` 之后、
+  //    下一个同级语句之前，必须能看到「窗口就在眼前时也跳转」。
+  const autoIdx = src.indexOf("if (jumpMode === 'auto') {");
+  assert.ok(autoIdx > 0, "应有 if (jumpMode === 'auto') 分支");
+  const afterAuto = src.slice(autoIdx, autoIdx + 4000);
+  assert.match(afterAuto, /窗口就在眼前时也跳转/, 'auto 下应展开「窗口就在眼前时也跳转」');
+  assert.match(afterAuto, /多个会话完成时/, 'auto 下应展开「多个会话完成时」');
+
+  // 4) 位置：必须在 `if (advOpen)` 之前（常规区），不能被折叠遮住
   const jumpIdx = src.indexOf("key: 'jumpTitle'");
   const advIdx = src.indexOf('if (advOpen) {');
   assert.ok(jumpIdx > 0, '应能找到跳转块');
   assert.ok(advIdx > 0, '应能找到高级区');
   assert.ok(jumpIdx < advIdx,
-    '跳转开关必须在高级折叠区**之前**（它属于常规设置，不该被折叠藏起来）');
+    '跳转控件必须在高级折叠区**之前**（它属于常规设置，不该被折叠藏起来）');
 
-  // 4) 说明实测限制，免得用户以为是 bug
-  assert.match(src, /Toast 的点击只能唤起窗口/, '应说明"点通知才跳"做不到的原因');
+  // 5) 协议注册失败时的退路必须写清楚，否则用户会以为是 bug
+  assert.match(src, /dsh:\/\/open/, '应说明协议失败仍能靠 dsh://open 唤窗');
 });
 
-// ── C23: 两个开关都关时给出明确提示 ────────────────────────────────────────
-test('C23: 两个跳转开关都关时提示"不会自动跳转"', () => {
+// ── C23: 跳转模式为 off 时给出明确提示 ─────────────────────────────────────
+// 旧版靠「两个都关，不会自动跳转」这句话解释 off；现在 off 是下拉的一个显式
+// 选项、名字本身就是「都不跳」，所以那句话没有了。这条改锁新的可辨识文案，
+// 同时**反向**锁住旧提示不许再出现（避免两套说法并存）。
+test('C23: 跳转模式选 off 时用户能看出"就是不跳"', () => {
   const src = readClient();
-  assert.match(src, /两个都关，不会自动跳转/, '应明确告知当前不跳转');
+  assert.match(src, /都不跳，靠侧栏绿点自己看/,
+    'off 模式的选项文案必须直接说清"不跳"');
+  assert.doesNotMatch(src, /两个都关，不会自动跳转/,
+    '旧的「两个都关」提示应随四控件一起撤掉，不要两套说法并存');
 });
 
 // ── C24: TTS 台词输入框 ────────────────────────────────────────────────────
 // 用户 2026-10-17 要求："既然是这个 TTS 台词，是不是可以用户去输一段话呀？"
-test('C24: TTS 设置区有自定义台词输入框（五种事件）', () => {
+test('C24: TTS 设置区有自定义台词输入框（四种事件）', () => {
   const src = readClient();
-  // 五行的定义
+  // 四行的定义（v0.7.0：Blocked 从常规 UI 撤掉；ttsTextBlocked 键仍在白名单里）
   const m = src.match(/var TTS_TEXT_ROWS = \[([\s\S]*?)\n        \]/);
   assert.ok(m, '应能定位 TTS_TEXT_ROWS');
-  for (const k of ['Done', 'Fail', 'Question', 'Approval', 'Blocked']) {
+  for (const k of ['Done', 'Fail', 'Question', 'Approval']) {
     assert.ok(m[1].includes("'" + k + "'"), `应支持为 ${k} 自定义台词`);
   }
+  assert.ok(!m[1].includes("'Blocked'"),
+    "TTS_TEXT_ROWS 不应再含 Blocked（底层键保留，常规 UI 不暴露；见 v0.7.0）");
   // 保存键名必须与 config-store 白名单一致
   assert.match(src, /var key = 'ttsText' \+ suffix/, '保存键应为 ttsText<Kind>');
   // 必须是文本输入而不是别的控件
@@ -691,26 +732,24 @@ test('C26: 子设置用 kind<Param><Kind> 命名，与白名单一致', () => {
 // 才能启用。而 README 写着「设置页 → 通知 → 打开它」，文档与实现不一致。
 //
 // 一个功能"做了但用户开不了"，等于没做。
-test('C27: 设置页必须提供「点击通知跳到对应会话」开关', () => {
+test('C27: 设置页必须提供「点了通知就跳过去」的入口', () => {
   const src = readClient();
 
-  // 开关本体：能读也能写这个配置键
-  assert.match(src, /checked:\s*v\.toastJumpSession === true/,
-    '设置页必须有读取 toastJumpSession 的 checkbox');
-  assert.match(src, /apply\(\{ toastJumpSession: !!/,
-    '勾选后必须能保存 toastJumpSession');
+  // v0.7.0：这个能力从独立 checkbox 变成「跳转模式」的 click 档，但**必须仍可开**。
+  // 断言从"有那个 checkbox"改成"写回路径存在 + 用户看得懂是什么"，
+  // 因为「做了但用户开不了」才是这条测试真正防的东西，checkbox 只是当时的形式。
+  assert.match(src, /toastJumpSession: true/,
+    'click 模式必须能真正打开 toastJumpSession');
+  assert.match(src, /var jumpMode = \(v\.toastJumpSession === true\)\s*\n?\s*\? 'click'/,
+    '必须能从 toastJumpSession 反推出当前模式（否则打开后界面显示错档）');
 
   // 文案：用户要能看懂"这是点了才跳，和自动跳不是一回事"
-  assert.match(src, /点击通知跳到对应会话/, '开关要有中文标签');
+  assert.match(src, /点哪条通知，就跳到哪条会话/, '跳转模式里必须有"点哪条跳哪条"这一档');
   assert.match(src, /点了才跳|你点了才跳/, '文案必须说明这是"点了才跳"');
 
   // 必须告知会注册 Windows 协议（有人会介意）
   assert.match(src, /dshnotify-say:\/\//, '文案必须提到会注册 dshnotify-say:// 协议');
-  assert.match(src, /关掉时自动清理|关掉.*清理/, '文案必须说明关掉会清理');
-
-  // 开启后必须提示"自动跳暂时不生效"，否则用户调下面的开关没反应会以为坏了
-  assert.match(src, /下面两个自动跳开关暂时不生效/,
-    '开启精准跳转时必须提示自动跳已被接管');
+  assert.match(src, /关掉时自动清理|换成别的模式时自动清理/, '文案必须说明离开该模式会清理');
 
   // 反向断言：不能残留"点通知才跳做不到"这类过时结论作陈述
   const stale = src.split('\n').filter(

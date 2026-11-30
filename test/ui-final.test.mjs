@@ -178,9 +178,10 @@ test('N6: 声音提醒关闭时收起音频设置，试听仍可用', async () =
     const pvButtons = els.filter((e) => {
       if (e.type !== 'button') return false;
       const kids = e.props.children || [];
-      return ['完成', '失败', '提问', '批准', '拦截'].includes(kids[0]);
+      // v0.7.0：试听按钮跟着事件开关收拢，从 5 个减到 4 个（撤掉「拦截」）。
+      return ['完成', '失败', '提问', '批准'].includes(kids[0]);
     });
-    assert.ok(pvButtons.length >= 5, `五个试听按钮都应存在（实际 ${pvButtons.length}）`);
+    assert.ok(pvButtons.length >= 4, `四个试听按钮都应存在（实际 ${pvButtons.length}）`);
     assert.ok(pvButtons.every((b) => !b.props.disabled),
       '静音**不得禁用试听** —— 试听是测试配置的行为，与通知开关无关');
   }

@@ -156,6 +156,9 @@ $configDir = Join-Path $dshHome 'storages\dsh-notify-say'
 $configPath = Join-Path $configDir 'config.json'
 
 # ── 提醒类别 → 配置键映射 ───────────────────────────────────────────────────
+# 注：v0.7.0 起设置页不再单独显示 blocked / aborted（它们并进「异常中断」聚合
+# 开关或干脆撤出常规 UI），但**这里两个名字必须留着** —— 命令行是脚本化与
+# 排查入口，删掉会让老脚本和老的 cordis.patch.yml 写法失效。底层字段一个没删。
 $KindMap = [ordered]@{
   complete  = 'notifyOnComplete'
   error     = 'notifyOnError'
@@ -170,8 +173,8 @@ $KindMap = [ordered]@{
 $KindDesc = @{
   notifyOnComplete = '回合正常完成'
   notifyOnError    = '回合出错（失败语音）'
-  notifyOnBlocked  = '回合被拦截（蜂鸣）'
-  notifyOnAborted  = '中止/超长/中断'
+  notifyOnBlocked  = '回合被拦截（蜂鸣；设置页已不显示，字段保留）'
+  notifyOnAborted  = '中止/超长/中断（设置页已不显示，字段保留）'
   notifyOnApproval = '待你批准'
   notifyOnQuestion = '向你提问'
   subagents        = '子代理会话也提醒'

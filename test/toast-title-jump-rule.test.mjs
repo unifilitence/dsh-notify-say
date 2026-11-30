@@ -107,23 +107,34 @@ test('T10: pickJumpTarget 规则 + 单会话不受规则影响', () => {
   assert.match(fn, /return sorted\[0\]/, 'earliest 取最早（也是 clicked 没命中时的兜底）');
 });
 
-test('T11: 默认规则是 clicked（点哪个跳哪个）', () => {
+test('T11: 底层默认仍是 clicked，界面上按 earliest 呈现', () => {
   // v0.4.70：默认从 earliest 改为 clicked —— 多会话时用户点的是具体某个 Toast，
   // 按时间排序猜必然猜错。clicked 用 Toast 自带的 session id，精确。
-  assert.match(SCHEMA, /multiJumpRule: 'clicked'/, 'FIELD_DEFAULTS 必须是 clicked');
+  //
+  // v0.7.0：clicked 从「多会话规则下拉」里退出、升格成顶层「跳转模式」的 click 档，
+  // 但**底层默认值与白名单一个字都没改**（老 config.json 照常被接受）。
+  // 界面侧只剩 auto 模式的二级下拉，那里显示的是 pickJumpTarget 对 clicked 的
+  // 实际兜底结果（earliest）。所以这条断言改成同时锁住这两件事。
+  assert.match(SCHEMA, /multiJumpRule: 'clicked'/, 'FIELD_DEFAULTS 必须仍是 clicked（向后兼容）');
   // ⚠️ schemastery 没有 z.enum，必须是 union+const（踩坑：z.enum 直接 TypeError）
-  assert.match(SCHEMA, /\.union\(\[z\.const\('clicked'\), z\.const\('earliest'\), z\.const\('latest'\), z\.const\('none'\)\]\)/, '四值用 union+const');
+  assert.match(SCHEMA, /\.union\(\[z\.const\('clicked'\), z\.const\('earliest'\), z\.const\('latest'\), z\.const\('none'\)\]\)/, '四值用 union+const（白名单不能收窄，老配置要能读）');
   assert.doesNotMatch(SCHEMA, /z\.enum\(/, 'schemastery 不支持 z.enum');
-  assert.match(CLIENT, /var curRule = typeof v\.multiJumpRule === 'string' \? v\.multiJumpRule : 'clicked'/, 'GUI 兜底也得是 clicked');
+  assert.match(CLIENT, /var rawRule = typeof v\.multiJumpRule === 'string' \? v\.multiJumpRule : 'clicked'/,
+    'GUI 读原值的兜底也得是 clicked');
+  assert.match(CLIENT, /var curRule = \(rawRule === 'latest' \|\| rawRule === 'none'\) \? rawRule : 'earliest'/,
+    'clicked（以及任何未知值）在界面上应显示成 earliest —— 与 pickJumpTarget 的实际兜底一致');
 });
 
-test('T11b: clicked 必须排在选项第一位（默认项）', () => {
+test('T11b: auto 模式的下拉里 clicked 必须已退场，且默认显示 earliest', () => {
   const m = CLIENT.match(/var JUMP_RULES = \[([\s\S]*?)\]/);
   assert.ok(m, '要有 JUMP_RULES');
-  assert.match(m[1], /\['clicked'/, 'clicked 要出现在选项里');
-  // 第一位 = 默认选中项
+  // v0.7.0：clicked 已是顶层「跳转模式」的一档，不再出现在多会话规则里
+  //（在 auto 模式下它本来就是死参数）。
+  assert.doesNotMatch(m[1], /\['clicked'/,
+    'clicked 不应再出现在 auto 模式的多会话规则里（它已升格为顶层模式）');
+  // 第一位 = 默认显示项，必须是 earliest
   const first = m[1].match(/\['([a-z]+)'/);
-  assert.equal(first[1], 'clicked', 'clicked 必须在第一位');
+  assert.equal(first[1], 'earliest', 'earliest 必须在第一位');
 });
 
 test('T12: 客户端能同时吃新队列和旧单条响应', () => {

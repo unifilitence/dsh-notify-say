@@ -224,14 +224,21 @@ test('N1: 按声音来源显示对应控件', async () => {
     assert.ok(!has(text, '朗读声音'), 'custom 不应显示 TTS');
   }
 
-  // none：隐藏音频设置，但保留弹窗开关与提醒规则
+  // v0.7.0：'none' 已从下拉移除（静音统一走「语音播报」开关）。
+  // 但**老配置磁盘上仍可能是 'none'**，渲染必须不崩、且落到 tts 那一档，
+  // 不能出现空下拉或抛错（用户升级后第一次打开设置页就是这种状态）。
   {
     const { text, els } = renderWith(card, 'none');
-    assert.ok(has(text, '不出声'), 'none 应有说明');
-    assert.ok(has(text, '显示通知弹窗'), 'none 仍应保留弹窗开关');
-    assert.ok(has(text, '提醒规则'), 'none 仍应保留提醒规则');
-    const sliders = els.filter((e) => e.type === 'input' && e.props.type === 'range');
-    assert.equal(sliders.length, 0, 'none 时不应有音量滑杆');
+    assert.ok(has(text, '朗读声音'), "老配置 audioSource='none' 渲染时应按 tts 显示");
+    assert.ok(!has(text, '不出声'), "界面不应再出现「不出声」这个音源选项");
+    // 声音来源下拉：按**它独有的选项文案**定位（'我自己的音频文件' 只有它一个下拉有），
+    // 不依赖 option 元素的嵌套形状（假 React 里 option children 可能被摊平）。
+    const selects = els.filter((e) => e.type === 'select');
+    const srcSel = selects.find((e) => texts(e).join(' ').includes('我自己的音频文件'));
+    assert.ok(srcSel, '应能定位声音来源下拉（含「我自己的音频文件」选项）');
+    assert.equal(String(srcSel.props.value), 'tts', "老值 'none' 在下拉里应显示成 tts");
+    const optText = texts(srcSel).join(' ');
+    assert.ok(!optText.includes('不出声'), "下拉选项里不应再有「不出声」");
   }
 });
 
@@ -244,7 +251,8 @@ test('N2: 切一圈音源后，values 逐字段不变', async () => {
   assert.equal(before.audioSource, 'tts', '起始音源应为 tts');
 
   const seen = [];
-  for (const src of ['bundled', 'system', 'custom', 'none', 'tts']) {
+  // v0.7.0：'none' 已不是可选音源，切一圈只走四种真·出声方式。
+  for (const src of ['bundled', 'system', 'custom', 'tts']) {
     const { text } = renderWith(card, src);
     seen.push(src);
     // 每次切换后，除了 audioSource，其它字段必须一字不差
@@ -265,7 +273,7 @@ test('N2: 切一圈音源后，values 逐字段不变', async () => {
     assert.equal(now.normalizeCustomAudio, true, `切到 ${src} 后 normalizeCustomAudio 不该变`);
     assert.deepEqual(now.audioSourceByKind, { fail: 'system' }, `切到 ${src} 后按事件覆盖不该变`);
   }
-  assert.deepEqual(seen, ['bundled', 'system', 'custom', 'none', 'tts']);
+  assert.deepEqual(seen, ['bundled', 'system', 'custom', 'tts']);
 });
 
 // ── N3: 高级设置四个二级分组，默认全部收起 ──────────────────────────────

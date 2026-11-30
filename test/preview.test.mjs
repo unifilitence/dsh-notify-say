@@ -95,9 +95,12 @@ test('P5: GUI 提供试听按钮', () => {
   assert.match(CLIENT, /preview\?kind=/, '应请求 preview 端点');
 });
 
-// ── P6: 五种事件都能单独试听 ────────────────────────────────────────────
-test('P6: 五种事件都能单独试听', () => {
-  for (const k of ['done', 'fail', 'question', 'approval', 'blocked']) {
+// ── P6: 四种事件都能单独试听 ────────────────────────────────────────────
+// v0.7.0：常规 UI 撤掉「被拦截」（blocked 近 20 天实测命中 0 次），试听按钮
+// 同步从 5 个减到 4 个。引擎侧仍支持 kind=blocked 的试听请求（后端分支未动），
+// 只是界面上不再给按钮 —— 这里断言的是**按钮列表**，不是后端能力。
+test('P6: 四种事件都能单独试听', () => {
+  for (const k of ['done', 'fail', 'question', 'approval']) {
     assert.ok(CLIENT.includes(`['${k}',`) || CLIENT.includes(`'${k}'`),
       `应支持试听 ${k}`);
   }

@@ -46,48 +46,17 @@ test('C27: consumeLastSession 返回 [{sessionId, at}] 队列而非裸字符串'
   assert.match(body, /typeof doc\.sessionId === \'string\'/, '旧形状 sessionId 也要吃');
 });
 
-// ── C28: 调用方与返回形状必须一致（防单边修改）──────────────────────────
-test('C28: 调用方按队列消费，并按规则挑出 target 再跳', () => {
-  const call = client.match(/consumeLastSession\(\)\.then\(function \(list\) \{[\s\S]{0,700}/);
-  assert.ok(call, '应能找到调用点，且参数名应为 list（形状变了就得改名，防误用）');
-
-  // 空值短路必须还在 —— 没有待跳转就不该继续
-  assert.match(call[0], /if \(!list \|\| !list\.length\) return/, '应保留空值短路');
-
-  // v0.4.62：必须经 pickJumpTarget 挑目标，不能直接拿 list 当单个会话用
-  assert.match(call[0], /pickJumpTarget\(list, en\.multiJumpRule\)/,
-    '必须按 multiJumpRule 挑目标；直接跳 list 会让「多个会话」规则形同不存在');
-  assert.match(call[0], /target\.sessionId/, 'shouldJump 要用挑出来的 target');
+// ── C28: SSE 精准跳转主路径 + pending-jump 兜底（旧队列猜跳已退役）─────────
+test('C28: 精准跳转走 SSE 实时直达 + pending-jump 断线兜底', () => {
+  assert.match(client, /function onSseJump\(sid\)/, '应有 SSE 精准跳转入口');
+  assert.match(client, /jumpOnce\(String\(sid\), "sse"\)/, 'SSE 收到 jump 必须立即跳转');
+  assert.match(client, /fetchPendingJump\(\)/, '跳后或断线重连时必须消费 pending-jump');
 });
 
-// ── C29: jumpEnabled 必须"读不到配置就不跳" ─────────────────────────────
-test('C29: jumpEnabled 读不到配置时两个开关都为 false', () => {
-  // 用「从函数名到下一个 function/】」的宽松切片，避免依赖缩进宽度
-  const start = client.indexOf('function jumpEnabled()');
-  assert.ok(start >= 0, '应能找到 jumpEnabled 定义');
-  const rest = client.slice(start);
-  const endRel = rest.search(/\n\s*var onVisibility/);
-  const body = endRel > 0 ? rest.slice(0, endRel) : rest.slice(0, 2000);
-
-  // 原 bug：cfg.jumpWhenBackground !== false 在 {} 上求值为 true
-  //
-  // 注意：必须**剥掉注释行**再判断 —— 我们的修复注释里就写了
-  // `{}.jumpWhenBackground !== false` 来解释这个 bug，
-  // 直接搜全文会误报（第一次跑就是这么挂的）。
-  const codeOnly = body
-    .split('\n')
-    .filter((line) => !/^\s*(\/\/|\*|\/\*)/.test(line))
-    .join('\n');
-  assert.doesNotMatch(codeOnly, /jumpWhenBackground\s*!==\s*false/,
-    '不得用 `!== false` 判定 —— {} 会得到 true，与"拿不到就不跳"相反');
-
-  // 必须是严格等于 true
-  assert.match(body, /jumpWhenBackground:\s*v\.jumpWhenBackground === true/,
-    '必须严格判断 === true，缺失/undefined 都不跳');
-
-  // 必须显式处理空配置
-  assert.match(body, /Object\.keys\(v\)\.length === 0/,
-    '必须显式识别空配置（loadConfig 失败返回 {}）');
+// ── C29: 旧的自动猜跳 jumpEnabled 已退役，不点通知绝不乱跳 ──────────────────
+test('C29: 旧 jumpEnabled 自动猜跳已退役（不点通知不乱跳）', () => {
+  assert.doesNotMatch(client, /function jumpEnabled\(\)/, '旧 jumpEnabled 应已退役');
+  assert.doesNotMatch(client, /consumeLastSession\(\)\.then/, '旧队列猜跳调用应已退役');
 });
 
 // ── C30: VOICE_KEYS 不得含许可被禁的音色 ────────────────────────────────

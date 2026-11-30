@@ -194,35 +194,16 @@ test('S6: 撤掉的开关，底层键仍然被接受且能读回', () => {
   assert.equal(cfg.notifyOnSubagentError, false);
 });
 
-// ── S7: 跳转模式 ↔ 四个底层字段的双向映射（前端静态契约）────────────────
-test('S7: 跳转模式只做读写映射，不改底层判定', () => {
-  // 读：三个字段 → 三档模式
-  assert.match(CLIENT, /var jumpMode = \(v\.toastJumpSession === true\)/,
-    '必须从 toastJumpSession 推出 click');
-  assert.match(CLIENT, /v\.jumpWhenBackground !== false \|\| v\.jumpWhenForeground === true/,
-    '必须从 bg/fg 推出 auto');
-
-  // 写：三档各自的落盘组合
-  assert.match(CLIENT, /a\.jumpWhenBackground = true/, 'click 模式应顺手抬起 bg');
-  assert.match(CLIENT, /b\.jumpWhenBackground = true/, 'auto 模式应顺手抬起 bg');
-  assert.match(CLIENT,
-    /apply\(\{ toastJumpSession: false, jumpWhenBackground: false, jumpWhenForeground: false \}/,
-    'off 模式必须三键一起关');
-
-  // 老配置 clicked：界面显示 earliest，但**不许改写磁盘**
-  assert.match(CLIENT, /var curRule = \(rawRule === 'latest' \|\| rawRule === 'none'\) \? rawRule : 'earliest'/,
-    'clicked（及未知值）应显示成 earliest');
-  assert.match(CLIENT, /apply\(\{ multiJumpRule: e\.target\.value \}/,
-    '只有用户真动了下拉才写 multiJumpRule');
-
-  // 底层判定点一个字都没改（这四条是运行时正确性的锚）
-  for (const anchor of [
-    /function shouldJump\(inp\)/,
-    /if \(!en \|\| !en\.jumpWhenForeground \|\| en\.toastJumpSession\)/,
-    /if \(en\.toastJumpSession\) \{/,
-  ]) {
-    assert.match(CLIENT, anchor, `运行时判定点应保持原样：${anchor}`);
-  }
+// ── S7: 精准跳转成为唯一主力跳转机制，主次分层清晰 ──────────────────────────
+test('S7: 精准跳转与前台免打扰直接读写对应键，旧自动跳猜心 UI 已退役', () => {
+  assert.match(CLIENT, /apply\(\{ toastJumpSession: !!e\.target\.checked \}/,
+    '精准跳转开关必须直接写 toastJumpSession');
+  assert.match(CLIENT, /apply\(\{ muteWhenFocused: !!e\.target\.checked \}/,
+    '前台免打扰开关必须直接写 muteWhenFocused');
+  assert.doesNotMatch(CLIENT, /var JUMP_MODES = \[/,
+    '旧三档跳转模式下拉应已退役');
+  assert.doesNotMatch(CLIENT, /var JUMP_RULES = \[/,
+    '旧多会话猜跳规则下拉应已退役');
 });
 
 // ── S8: multiJumpRule 白名单不收窄 ────────────────────────────────────────

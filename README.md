@@ -604,7 +604,7 @@ npm run test:route    # 需要 --import loader 的接线测试
 npm run test:audio-wire
 ```
 
-**770 条测试通过**（`test:all` 两段实测：主套件 708 = 664 passed + 44 skipped 需真实宿主；
+**775 条测试通过**（`test:all` 两段实测：主套件 713 = 669 passed + 44 skipped 需真实宿主；
 route 注入段 62 = 61 passed + 1 skipped）。
 绝大多数是纯逻辑测试，克隆仓库后 `npm test` 即可跑。
 

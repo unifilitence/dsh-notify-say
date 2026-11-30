@@ -337,8 +337,8 @@ test('C10: 设置卡内含真控件（checkbox + range + select）', async () =>
   // 收紧：个数也要够。语音开关 1 个 + 事件开关 8 个 = 至少 9 个 checkbox；
   // 少一个都说明某个控件被删掉了（早期断言只看"存在"，去掉一个仍然绿，是空断言）。
   const checkboxCount = inputKinds.filter((k) => k === 'checkbox').length;
-  // 语音开关 1 + 弹窗开关 1 + 事件开关 8 = 至少 10 个（v0.4.4 加了弹窗开关）
-  assert.ok(checkboxCount >= 10, `checkbox 至少 10 个（语音 + 弹窗 + 8 个事件），实际 ${checkboxCount}`);
+  // 主界面：弹窗 1 + 语音 1 + 4 核心事件 + 精准跳转 1 + 前台免打扰 1 = 至少 8 个
+  assert.ok(checkboxCount >= 8, `checkbox 至少 8 个（弹窗/语音 + 4 核心事件 + 跳转 + 免打扰），实际 ${checkboxCount}`);
   // range / select 的数量**随音源而变**（tts 时多一个语速滑杆；bundled 才显示音色下拉），
   // 所以断言下限而不是精确值 —— 精确值会把"以后再加一个控件"变成假失败。
   assert.ok(inputKinds.filter((k) => k === 'range').length >= 1, '至少有音量滑杆');
@@ -391,65 +391,13 @@ test('C11: 每个事件开关都带人话说明（尤其 idleGate）', () => {
   assert.doesNotMatch(idle[2], /空闲门/, '标题不应直接用"空闲门"这种内部术语');
 });
 
-// ── C12: client 内联的跳转判定必须与 lib/session-jump.js 行为一致 ──────────
-// client 是经典脚本（不能 import ESM），所以把 decideJump 内联了一份。
-// 两份逻辑漂移的话，测试全绿但线上行为错误 —— 这条锁住一致性。
-test('C12: client 内联 shouldJump 与 lib decideJump 行为等价', async () => {
+// ── C12: 旧的「自动猜跳 shouldJump」已退役，前端统一走 SSE 精准跳转 ─────────
+test('C12: client 已退役旧 shouldJump 自动猜跳，改为 SSE 实时跳转 + pending 兜底', () => {
   const src = readClient();
-
-  // 提取 client 里的 shouldJump 函数体
-  const m = src.match(/function shouldJump\(inp\)\s*\{([\s\S]*?)\n    \}/);
-  assert.ok(m, '应能定位 client 内联的 shouldJump');
-  // eslint-disable-next-line no-new-func
-  const inlineShouldJump = new Function('inp', m[1]);
-
-  const { decideJump } = await import('../lib/session-jump.js');
-
-  // 穷举开关 × 前后台 × 边界，逐一比对
-  const cases = [];
-  for (const bg of [true, false, undefined]) {
-    for (const fg of [true, false, undefined]) {
-      for (const phase of ['background', 'foreground']) {
-        cases.push({
-          jumpWhenBackground: bg,
-          jumpWhenForeground: fg,
-          consumed: false,
-          sessionId: 'sess-1',
-          notifiedAt: phase === 'background' ? 1000 : 500,
-          leftAt: phase === 'background' ? 500 : 1000,
-        });
-      }
-    }
-  }
-  // 再加几条边界
-  cases.push({ sessionId: '', notifiedAt: 1000, leftAt: 500 });
-  cases.push({ sessionId: 's', notifiedAt: 1000, leftAt: 0 });
-  cases.push({ sessionId: 's', notifiedAt: 0, leftAt: 500 });
-  cases.push({ sessionId: 's', consumed: true, notifiedAt: 1000, leftAt: 500 });
-
-  // returnedAt 的三种情形（第一版缺这个参数，导致"离开过一次后前台判定永久失效"）：
-  //   undefined → 还没回来（应算后台）
-  //   > notifiedAt → 通知在回来之前到达（应算后台）
-  //   <= notifiedAt → 通知在回来之后到达（应算前台）
-  for (const bg of [true, false]) {
-    for (const fg of [true, false]) {
-      cases.push({ jumpWhenBackground: bg, jumpWhenForeground: fg, sessionId: 's', notifiedAt: 5000, leftAt: 1000, returnedAt: undefined });
-      cases.push({ jumpWhenBackground: bg, jumpWhenForeground: fg, sessionId: 's', notifiedAt: 5000, leftAt: 1000, returnedAt: 9000 });
-      cases.push({ jumpWhenBackground: bg, jumpWhenForeground: fg, sessionId: 's', notifiedAt: 9000, leftAt: 1000, returnedAt: 5000 });
-      cases.push({ jumpWhenBackground: bg, jumpWhenForeground: fg, sessionId: 's', notifiedAt: 5000, leftAt: 1000, returnedAt: NaN });
-    }
-  }
-
-  const diffs = [];
-  for (const c of cases) {
-    const a = inlineShouldJump(c);
-    const b = decideJump(c).jump;
-    if (a !== b) {
-      diffs.push({ input: c, client: a, lib: b });
-    }
-  }
-  assert.deepEqual(diffs, [],
-    'client 内联实现与 lib/session-jump.js 必须行为一致，否则线上会误跳/漏跳');
+  assert.doesNotMatch(src, /function shouldJump\(inp\)/, '旧的自动猜跳 shouldJump 应已退役');
+  assert.match(src, /function onSseJump\(sid\)/, '应提供 SSE 实时跳转入口');
+  assert.match(src, /if \(msg\.type === 'jump' && msg\.sessionId\)/, 'SSE 通道应处理 jump 事件');
+  assert.match(src, /openSession\(ctx, sid\)/, '命中跳转必须调用 openSession');
 });
 
 // ── C13: exports.inject 必须声明 slots（否则设置分区可能永久不出现）────────
@@ -534,15 +482,11 @@ test('C18: 文件选择失败时给出明确提示而非静默', () => {
 // ── C19: 高级区必须有「按事件覆盖音源」 ────────────────────────────────────
 // 用户 2026-10-17 明确要求："完成想听日语、失败想听系统警告音"。
 // 这必须是可配置的，且放在折叠区（多数人不需要，铺开只会劝退）。
-test('C19: 高级折叠区含四种事件的音源覆盖', () => {
+test('C19: 高级页签含四种事件的音源覆盖', () => {
   const src = readClient();
-  // 折叠加展开按钮。
-  // 文案在 v0.4.53 第一阶段 UI 里从「高级：给每种提醒单独设置」改成
-  // 分区标题「高级设置」（+ 分区说明），所以这里断言新文案。
-  // ⚠️ 改的是**文案**，不是行为：下面「四种事件都要有覆盖下拉」的断言原样保留。
-  assert.match(src, /高级设置/, '应有高级折叠区标题');
-  assert.match(src, /advOpen/, '应有展开/收起状态');
-  assert.match(src, /function toggleAdv\(\)/, '应有展开/收起的切换动作');
+  assert.match(src, /role: 'tablist'/, '应有原生分段切换栏（常规 | 高级）');
+  assert.match(src, /advOpen/, '应有页签切换状态');
+  assert.match(src, /function setAdvTab\(nextAdv\)/, '应有常规/高级页签切换动作');
 
   // 四种事件都要有覆盖下拉（v0.7.0：Blocked 从常规 UI 撤掉，与 TOGGLES 收拢一致）
   const m = src.match(/var KIND_ROWS = \[([\s\S]*?)\]\s*\n/);
@@ -612,60 +556,32 @@ test('C21: 所有状态重建都保留 advOpen，折叠区不会自己收起', (
     '以下状态重建漏了 advOpen，会导致保存后折叠区自己收起：' + JSON.stringify(missing));
 });
 
-// ── C22: 跳转控件必须在 GUI，且不在折叠区里 ────────────────────────────────
-// 用户 2026-10-17 指出："是否跳回会话好像也还没做，应该也做到 GUI 里面。"
-// 此前只有跳转**逻辑**在读这两个配置键，界面上根本没有开关。
-//
-// v0.7.0：四个并列控件（精准跳 / 后台跳 / 前台也跳 / 多会话跳哪条）收拢成一个
-// 「跳转模式」下拉 + 仅 auto 下展开的二级项。断言跟着改成锁新结构，但**仍然锁住**：
-//   ① 三种模式都真实可写（不是只读）；
-//   ② 二级项只在 auto 下出现；
-//   ③ 整块在常规区（折叠区之前）。
-test('C22: 跳转模式有真控件，且位于高级折叠区之外', () => {
+// ── C22: 精准跳转与前台免打扰开关必须在主界面（高级折叠区之外）──────────────
+test('C22: 精准跳转与前台免打扰有真控件，且位于高级折叠区之外', () => {
   const src = readClient();
 
-  // 1) 三种模式必须都能写（真控件，而不是仅读配置）
-  assert.match(src, /function setJumpMode\(mode\)/, '应有「模式 → 字段」的写回函数');
-  assert.match(src, /toastJumpSession: true/, 'click 模式必须能打开精准跳转');
-  assert.match(src, /apply\(\{ toastJumpSession: false, jumpWhenBackground: false, jumpWhenForeground: false \}/,
-    'off 模式必须能同时关掉两个自动跳字段');
-  assert.match(src, /apply\(\{ multiJumpRule: e\.target\.value \}/, '多会话规则必须能保存');
+  assert.match(src, /apply\(\{ toastJumpSession: !!e\.target\.checked \}/, '精准跳转必须可写');
+  assert.match(src, /apply\(\{ muteWhenFocused: !!e\.target\.checked \}/, '前台免打扰必须可写');
 
-  // 2) 三种模式都必须有面向用户的名字
-  for (const label of ['点哪条通知，就跳到哪条会话', '切回窗口时，自动跳到那条会话', '都不跳，靠侧栏绿点自己看']) {
-    assert.match(src, new RegExp(label), `应有跳转模式选项文案「${label}」`);
-  }
-
-  // 3) 二级项只能出现在 auto 分支里：`if (jumpMode === 'auto')` 之后、
-  //    下一个同级语句之前，必须能看到「窗口就在眼前时也跳转」。
-  const autoIdx = src.indexOf("if (jumpMode === 'auto') {");
-  assert.ok(autoIdx > 0, "应有 if (jumpMode === 'auto') 分支");
-  const afterAuto = src.slice(autoIdx, autoIdx + 4000);
-  assert.match(afterAuto, /窗口就在眼前时也跳转/, 'auto 下应展开「窗口就在眼前时也跳转」');
-  assert.match(afterAuto, /多个会话完成时/, 'auto 下应展开「多个会话完成时」');
-
-  // 4) 位置：必须在 `if (advOpen)` 之前（常规区），不能被折叠遮住
-  const jumpIdx = src.indexOf("key: 'jumpTitle'");
+  const jumpIdx = src.indexOf("'jumpClick'");
   const advIdx = src.indexOf('if (advOpen) {');
-  assert.ok(jumpIdx > 0, '应能找到跳转块');
+  assert.ok(jumpIdx > 0, '应能找到精准跳转开关');
   assert.ok(advIdx > 0, '应能找到高级区');
-  assert.ok(jumpIdx < advIdx,
-    '跳转控件必须在高级折叠区**之前**（它属于常规设置，不该被折叠藏起来）');
+  assert.ok(jumpIdx < advIdx, '精准跳转必须在高级折叠区之前');
 
-  // 5) 协议注册失败时的退路必须写清楚，否则用户会以为是 bug
-  assert.match(src, /dsh:\/\/open/, '应说明协议失败仍能靠 dsh://open 唤窗');
+  assert.match(src, /dshnotify-say:\/\//, '应说明精准跳转会注册 dshnotify-say:// 协议');
+  assert.match(src, /失败自动退回唤窗|dsh:\/\/open/, '应说明协议失败时的退路');
 });
 
-// ── C23: 跳转模式为 off 时给出明确提示 ─────────────────────────────────────
-// 旧版靠「两个都关，不会自动跳转」这句话解释 off；现在 off 是下拉的一个显式
-// 选项、名字本身就是「都不跳」，所以那句话没有了。这条改锁新的可辨识文案，
-// 同时**反向**锁住旧提示不许再出现（避免两套说法并存）。
-test('C23: 跳转模式选 off 时用户能看出"就是不跳"', () => {
+// ── C23: 关闭精准跳转时给出明确说明，且旧自动跳 UI 已退役 ───────────────────
+test('C23: 关闭精准跳转时文案清晰，旧自动跳猜心控件已退役', () => {
   const src = readClient();
-  assert.match(src, /都不跳，靠侧栏绿点自己看/,
-    'off 模式的选项文案必须直接说清"不跳"');
+  assert.match(src, /已关闭：点通知只唤起 DSH 窗口，不会自动切换当前会话/,
+    '关闭精准跳转时必须明确告知只唤窗不切换');
+  assert.doesNotMatch(src, /窗口就在眼前时也跳转/,
+    '旧的前台强抢跳转开关应已退役');
   assert.doesNotMatch(src, /两个都关，不会自动跳转/,
-    '旧的「两个都关」提示应随四控件一起撤掉，不要两套说法并存');
+    '旧提示应已撤掉');
 });
 
 // ── C24: TTS 台词输入框 ────────────────────────────────────────────────────
@@ -735,23 +651,12 @@ test('C26: 子设置用 kind<Param><Kind> 命名，与白名单一致', () => {
 test('C27: 设置页必须提供「点了通知就跳过去」的入口', () => {
   const src = readClient();
 
-  // v0.7.0：这个能力从独立 checkbox 变成「跳转模式」的 click 档，但**必须仍可开**。
-  // 断言从"有那个 checkbox"改成"写回路径存在 + 用户看得懂是什么"，
-  // 因为「做了但用户开不了」才是这条测试真正防的东西，checkbox 只是当时的形式。
-  assert.match(src, /toastJumpSession: true/,
-    'click 模式必须能真正打开 toastJumpSession');
-  assert.match(src, /var jumpMode = \(v\.toastJumpSession === true\)\s*\n?\s*\? 'click'/,
-    '必须能从 toastJumpSession 反推出当前模式（否则打开后界面显示错档）');
-
-  // 文案：用户要能看懂"这是点了才跳，和自动跳不是一回事"
-  assert.match(src, /点哪条通知，就跳到哪条会话/, '跳转模式里必须有"点哪条跳哪条"这一档');
-  assert.match(src, /点了才跳|你点了才跳/, '文案必须说明这是"点了才跳"');
-
-  // 必须告知会注册 Windows 协议（有人会介意）
+  assert.match(src, /apply\(\{ toastJumpSession: !!e\.target\.checked \}/,
+    '必须能真实开关 toastJumpSession');
+  assert.match(src, /点击通知跳回对应会话/, '设置页必须有清晰标题');
+  assert.match(src, /点哪条通知就跳哪条会话，不点不跳/, '文案必须说明是点了才跳、不点不跳');
   assert.match(src, /dshnotify-say:\/\//, '文案必须提到会注册 dshnotify-say:// 协议');
-  assert.match(src, /关掉时自动清理|换成别的模式时自动清理/, '文案必须说明离开该模式会清理');
 
-  // 反向断言：不能残留"点通知才跳做不到"这类过时结论作陈述
   const stale = src.split('\n').filter(
     (l) => l.includes('点通知才跳') && l.includes('做不到')
       && !l.includes('更正') && !l.includes('过时'),

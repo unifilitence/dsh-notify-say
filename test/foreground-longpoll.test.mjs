@@ -58,47 +58,30 @@ test('W5: /ack 是写操作（要进 isWriteRoute，否则绕过 Origin 检查�
   assert.match(INDEX, /\|\| head === 'ack'/, '/ack 会改队列，必须按写操作做来源检查');
 });
 
-// ══ W6-W7：客户端的运行前提 ═════════════════════════════════════════════
-test('W6: 非浏览器环境不得启动轮询（含 node --test 直接执行 factory）', () => {
-  assert.match(CLIENT, /function canPollForeground\(\)/, '必须有环境判据');
-  const seg = CLIENT.slice(CLIENT.indexOf('function canPollForeground()'), CLIENT.indexOf('function startForegroundPoll'));
-  assert.match(seg, /typeof document === 'undefined'/, '要检查 document');
-  assert.match(seg, /typeof fetch !== 'function'/, '要检查 fetch');
-  assert.match(seg, /typeof AbortController !== 'function'/, '要检查 AbortController（长轮询要能中止）');
-  assert.match(CLIENT, /if \(!canPollForeground\(\)\) return/,
-    'startForegroundPoll 必须先过这道判据，否则测试里会发真请求');
+// ══ W6-W10：旧前台长轮询与 5 秒轮询已退役，改为 SSE 实时精准跳转 ══════════
+test('W6: 客户端已退役旧前台长轮询（无 foregroundPollLoop / 无 5 秒探活）', () => {
+  assert.doesNotMatch(CLIENT, /function foregroundPollLoop/, 'foregroundPollLoop 应已退役');
+  assert.doesNotMatch(CLIENT, /IDLE_RECHECK_MS/, '5 秒探活轮询应已退役');
+  assert.doesNotMatch(CLIENT, /function startForegroundPoll/, 'startForegroundPoll 应已退役');
 });
 
-test('W7: 循环有代际校验（stop 之后不能再发请求）', () => {
-  assert.match(CLIENT, /var myGen = pollGen/, '要记录代际');
-  const n = (CLIENT.match(/myGen !== pollGen/g) || []).length;
-  assert.ok(n >= 3, '至少三处代际校验（入口/返回后/失败后），实际 ' + n);
-  assert.match(CLIENT, /pollGen \+= 1/, 'stop 时递增代际');
+test('W7: 客户端通过现成 SSE 通道接收 jump 实时推送', () => {
+  assert.match(CLIENT, /if \(msg\.type === 'jump' && msg\.sessionId\)/, 'SSE 应处理 jump 消息');
+  assert.match(CLIENT, /startAudioChannel\(ctx, jumpApi && jumpApi\.onSseJump\)/, 'applyInner 应把 onSseJump 接入 SSE 通道');
 });
 
-// ══ W8-W9：配置缓存与生效 ═══════════════════════════════════════════════
-test('W8: 轮询不每轮打 /config（用缓存）', () => {
-  assert.match(CLIENT, /var enCache = null/, '要有配置缓存');
-  assert.match(CLIENT, /var ready = enCache \? Promise\.resolve\(enCache\) : refreshJumpConfig\(\)/,
-    '有缓存就用缓存，不能每轮都发 /config');
+test('W8: SSE 跳转与兜底跳转之间有去重保护（防连跳两次）', () => {
+  assert.match(CLIENT, /function jumpOnce\(sid, via\)/, '应有 jumpOnce 统一去重');
+  assert.match(CLIENT, /sid === lastJumpSid && now - lastJumpAt < 1500/, '1.5s 内同会话不重复跳');
 });
 
-test('W9: 开关关着时定时探活，打开后无需刷新页面', () => {
-  assert.match(CLIENT, /IDLE_RECHECK_MS/, '要有探活间隔');
-  // v0.4.75：条件里多了一个 `en.toastJumpSession`（精准跳转开启时不挂自动跳连接），
-  // 所以定位用的字符串要跟着改 —— 但断言的语义不变：
-  // 「不该挂连接」的情况下必须定时回来复查，不能直接 return。
-  const anchor = 'en.toastJumpSession) {';
-  const seg = CLIENT.slice(CLIENT.indexOf(anchor), CLIENT.indexOf('var hidden =', CLIENT.indexOf(anchor)));
-  assert.match(seg, /setTimeout/, '关着时必须定时回来看，不能直接 return 掉');
-  assert.match(CLIENT, /dsh-notify-say:config-changed/,
-    'GUI 保存后要广播事件作废缓存，否则改了开关要刷新页面才生效');
+test('W9: 跳转后自动清理服务端 pending-jump，避免聚焦时再跳一次', () => {
+  const seg = CLIENT.slice(CLIENT.indexOf('function onSseJump(sid)'), CLIENT.indexOf('function tryTopJump()'));
+  assert.match(seg, /fetchPendingJump\(\)/, 'SSE 跳转后应顺手消费服务端 pendingJump');
 });
 
-// ══ W10：前后台两条路径不重复跳 ═════════════════════════════════════════
-test('W10: 前台跳转后 ack，避免切回来再跳一次', () => {
-  const seg = CLIENT.slice(CLIENT.indexOf('if (doc && doc.sessionId)'), CLIENT.indexOf('if (doc && doc.sessionId)') + 700);
-  assert.match(seg, /ackSession\(doc\.sessionId\)/, '前台跳完必须 ack');
-  assert.match(seg, /at > lastSeenAt/, '要靠 at 去重，同一条不能反复跳');
-  assert.match(seg, /lastSeenAt = at/, '跳过后要推进 lastSeenAt');
+test('W10: 客户端上报窗口聚焦与当前会话 ID，供前台免打扰使用', () => {
+  assert.match(CLIENT, /function getActiveSessionId\(ctx\)/, '应有当前会话 ID 读取逻辑');
+  assert.match(CLIENT, /focused: isFocused/, 'audio/visible 应上报 focused 状态');
+  assert.match(CLIENT, /activeSessionId: getActiveSessionId\(ctx\)/, 'audio/visible 应上报 activeSessionId');
 });

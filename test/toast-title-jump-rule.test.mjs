@@ -98,43 +98,21 @@ test('T9: consume 取走整个队列并清空，同时保留旧字段', () => {
   assert.match(BRIDGE, /sessions: taken, sessionId: taken\[0\]\.sessionId, at: taken\[0\]\.at/, '顶层要保留旧字段给老客户端');
 });
 
-// ══ T10-T12：规则选择 ═══════════════════════════════════════════════════
-test('T10: pickJumpTarget 规则 + 单会话不受规则影响', () => {
-  const fn = grab(CLIENT, 'function pickJumpTarget(list, rule) {', '\n    }\n');
-  assert.match(fn, /if \(list\.length === 1\) return list\[0\]/, '单会话必须直接返回它');
-  assert.match(fn, /if \(rule === 'none'\) return null/, 'none 返回 null');
-  assert.match(fn, /if \(rule === 'latest'\) return sorted\[sorted\.length - 1\]/, 'latest 取末尾');
-  assert.match(fn, /return sorted\[0\]/, 'earliest 取最早（也是 clicked 没命中时的兜底）');
+// ══ T10-T12：精准跳转取代旧的多会话猜跳规则 ═══════════════════════════════
+test('T10: 旧 pickJumpTarget 已从客户端退役，后端仍保留配置兼容', () => {
+  assert.doesNotMatch(CLIENT, /function pickJumpTarget/, '旧 pickJumpTarget 应已从 client.js 退役');
+  assert.match(CLIENT, /function onSseJump\(sid\)/, '应改用 SSE 实时精准跳转');
 });
 
-test('T11: 底层默认仍是 clicked，界面上按 earliest 呈现', () => {
-  // v0.4.70：默认从 earliest 改为 clicked —— 多会话时用户点的是具体某个 Toast，
-  // 按时间排序猜必然猜错。clicked 用 Toast 自带的 session id，精确。
-  //
-  // v0.7.0：clicked 从「多会话规则下拉」里退出、升格成顶层「跳转模式」的 click 档，
-  // 但**底层默认值与白名单一个字都没改**（老 config.json 照常被接受）。
-  // 界面侧只剩 auto 模式的二级下拉，那里显示的是 pickJumpTarget 对 clicked 的
-  // 实际兜底结果（earliest）。所以这条断言改成同时锁住这两件事。
-  assert.match(SCHEMA, /multiJumpRule: 'clicked'/, 'FIELD_DEFAULTS 必须仍是 clicked（向后兼容）');
-  // ⚠️ schemastery 没有 z.enum，必须是 union+const（踩坑：z.enum 直接 TypeError）
-  assert.match(SCHEMA, /\.union\(\[z\.const\('clicked'\), z\.const\('earliest'\), z\.const\('latest'\), z\.const\('none'\)\]\)/, '四值用 union+const（白名单不能收窄，老配置要能读）');
+test('T11: 底层 multiJumpRule 白名单与默认值保留向后兼容', () => {
+  assert.match(SCHEMA, /multiJumpRule: 'clicked'/, 'FIELD_DEFAULTS 保留 clicked（向后兼容老配置）');
+  assert.match(SCHEMA, /\.union\(\[z\.const\('clicked'\), z\.const\('earliest'\), z\.const\('latest'\), z\.const\('none'\)\]\)/, '四值用 union+const（白名单不收窄）');
   assert.doesNotMatch(SCHEMA, /z\.enum\(/, 'schemastery 不支持 z.enum');
-  assert.match(CLIENT, /var rawRule = typeof v\.multiJumpRule === 'string' \? v\.multiJumpRule : 'clicked'/,
-    'GUI 读原值的兜底也得是 clicked');
-  assert.match(CLIENT, /var curRule = \(rawRule === 'latest' \|\| rawRule === 'none'\) \? rawRule : 'earliest'/,
-    'clicked（以及任何未知值）在界面上应显示成 earliest —— 与 pickJumpTarget 的实际兜底一致');
 });
 
-test('T11b: auto 模式的下拉里 clicked 必须已退场，且默认显示 earliest', () => {
-  const m = CLIENT.match(/var JUMP_RULES = \[([\s\S]*?)\]/);
-  assert.ok(m, '要有 JUMP_RULES');
-  // v0.7.0：clicked 已是顶层「跳转模式」的一档，不再出现在多会话规则里
-  //（在 auto 模式下它本来就是死参数）。
-  assert.doesNotMatch(m[1], /\['clicked'/,
-    'clicked 不应再出现在 auto 模式的多会话规则里（它已升格为顶层模式）');
-  // 第一位 = 默认显示项，必须是 earliest
-  const first = m[1].match(/\['([a-z]+)'/);
-  assert.equal(first[1], 'earliest', 'earliest 必须在第一位');
+test('T11b: 旧 JUMP_RULES 多会话猜跳 UI 已退场，精准跳转为默认主力', () => {
+  assert.doesNotMatch(CLIENT, /var JUMP_RULES = \[/, '旧多会话猜跳下拉应已退役');
+  assert.match(SCHEMA, /toastJumpSession: true/, '精准跳转默认开启');
 });
 
 test('T12: 客户端能同时吃新队列和旧单条响应', () => {
@@ -169,7 +147,7 @@ test('T14: 必须有 tryTopJump（不依赖 visibilitychange）', () => {
   const m = CLIENT.match(/function tryTopJump\(\)([\s\S]{0,900})/);
   assert.ok(m, '能读到函数体');
   assert.match(m[1], /fetchPendingJump\(\)/, '要读 pending-jump');
-  assert.match(m[1], /openSession\(/, '要真的跳');
+  assert.match(m[1], /jumpOnce\(|openSession\(/, '要真的跳');
   assert.match(m[1], /lastTopJumpCheck/, '要有节流，避免 focus 抖动打爆请求');
 });
 

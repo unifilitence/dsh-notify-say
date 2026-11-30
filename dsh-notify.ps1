@@ -109,7 +109,11 @@ param(
   #   RESOLVE_KIND=chime     没有文件时，说明"该走蜂鸣/系统音"而不是"没声音"
   #
   # ⚠️ 增益产生的临时 wav **不删除**：调用方读完字节自己删（见 Node 侧）。
-  [switch]$Resolve
+  [switch]$Resolve,
+  # 操作中心去重标签（会话 id）。
+  # 与 -SessionId 解耦：即使未开启「点通知跳会话」（不写 dshnotify-say://），
+  # 同一会话的新通知仍通过 Tag+Group='dsh' 替换旧通知，避免操作中心刷屏。
+  [string]$ToastTag = ''
 )
 
 $ErrorActionPreference = 'Continue'
@@ -545,8 +549,23 @@ if ($SoundOnly -or $Preview -or $Resolve) {
         $toastLaunch = 'dshnotify-say://jump?session=' + $SessionId
       }
       $launchXml = (& $xmlEscape $toastLaunch)
-      $xml.LoadXml("<toast activationType=`"protocol`" launch=`"$launchXml`"><visual><binding template=`"ToastGeneric`"><text>$titleXml</text><text>$bodyXml</text>$detailXml</binding></visual></toast>")
+      # 1. 提问/批准需要人操作，用 duration="long"（约 25s，而非默认 7s）防错过；
+      # 2. 显式 <audio silent="true"/> 抑制 Windows 默认系统提示音，避免与插件语音叠双声，
+      #    且关掉语音播报时做到真正的纯静音弹窗。
+      $durationAttr = if ($Kind -eq 'question' -or $Kind -eq 'approval') { ' duration="long"' } else { '' }
+      $xml.LoadXml("<toast activationType=`"protocol`" launch=`"$launchXml`"$durationAttr><visual><binding template=`"ToastGeneric`"><text>$titleXml</text><text>$bodyXml</text>$detailXml</binding></visual><audio silent=`"true`"/></toast>")
     $toast = New-Object Windows.UI.Notifications.ToastNotification $xml
+    # 同会话通知用 Tag + Group='dsh' 替换操作中心里的旧通知，防多轮刷屏。
+    # WinRT ToastNotification.Tag 上限 64 字符，先做白名单清洗并截断。
+    $rawTag = if ($ToastTag) { $ToastTag } elseif ($SessionId) { $SessionId } else { '' }
+    if ($rawTag) {
+      $safeTag = ($rawTag -replace '[^A-Za-z0-9_-]', '')
+      if ($safeTag.Length -gt 64) { $safeTag = $safeTag.Substring(0, 64) }
+      if ($safeTag) {
+        $toast.Tag = $safeTag
+        $toast.Group = 'dsh'
+      }
+    }
     # 2026-10-25：发通知身份改成**按本机实际注册的 AUMID 解析**，不再写死 com.deepseek.dsh。
     #
     # 为什么：官方壳的 AUMID 并非处处一致 —— 官方安装包注册 com.deepseek.dsh，

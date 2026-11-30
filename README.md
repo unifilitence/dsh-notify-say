@@ -14,7 +14,7 @@
 >
 > *Desktop notifications for DSH Desktop (Windows) that actually speak — Windows TTS out of the box, optional VOICEVOX / Chinese voice packs, and an idle gate that waits for running subagents before saying "done".*
 
-![设置页](docs/screenshots/settings-tts.png)
+![设置页](https://cdn.jsdelivr.net/gh/unifilitence/dsh-notify-say@main/docs/screenshots/settings-tts.png)
 
 > 设置页实拍（声音来源 = 系统语音合成）。语音包、提醒规则、高级区见下文。
 
@@ -250,7 +250,7 @@ PowerShell 7**。如果你装了 7，用 `pwsh` 跑也一样。插件的所有�
 
 这不是走形式：我们逐条读过 **16 个** VOICEVOX 日语音色的官方条款，其中 2 个因为明文
 **禁止再分发**被排除在外，1 个因为身份存疑（同名角色有多个）暂不收录，其余 13 个可发布。
-审核依据是官方条款原文，留档在 [`docs/audio-audit/`](docs/audio-audit/)。
+审核依据是官方条款原文，留档在 [`docs/audio-audit/`](https://github.com/unifilitence/dsh-notify-say/tree/HEAD/docs/audio-audit)。
 
 > 需要说清楚：我们的审核结论是**依据官方通用条款**得出的，
 > 不等于各权利人针对"独立 WAV 素材 ZIP 再分发"出具过专项授权。
@@ -604,7 +604,7 @@ npm run test:route    # 需要 --import loader 的接线测试
 npm run test:audio-wire
 ```
 
-**769 条测试通过**（`test:all` 两段实测：主套件 707 = 663 passed + 44 skipped 需真实宿主；
+**770 条测试通过**（`test:all` 两段实测：主套件 708 = 664 passed + 44 skipped 需真实宿主；
 route 注入段 62 = 61 passed + 1 skipped）。
 绝大多数是纯逻辑测试，克隆仓库后 `npm test` 即可跑。
 

@@ -2532,3 +2532,76 @@ test('D21: 生成 package.json 前必须把行尾归一成 LF', { skip: SKIP_DEV
       'D21 的判据抓不住"归一化被删掉"这种情况，等于装饰');
   }
 });
+
+
+// ── D22: README 里的站点相对路径在**镜像页**会裂 ───────────────────────────
+//
+// ## 这条是 2026-11-30 从 npmmirror 页面上看出来的
+//
+// README 里的 `![设置页](docs/screenshots/settings-tts.png)` 是**站点相对路径**。
+// 三个渲染方的处理完全不一样：
+//
+//   · GitHub 仓库页   → 按仓库路径解析，正常显示
+//   · npmjs 官方页    → 自动改写成 raw.githubusercontent.com/.../HEAD/... ，正常显示
+//   · npmmirror 镜像页 → 改写成 https://npmmirror.com/package/docs/screenshots/... ，**404 裂图**
+//
+// 而 README 自己在「安装」一节写着「官方源在国内经常拉不动，把安装源切到中国大陆镜像源」
+// —— 也就是说我们自己把用户往镜像页推，镜像页却看不到截图，前后不一致。
+//
+// 修法不是"再复制一份"，而是**让相对路径消失**：图片与站内目录链接一律用绝对地址。
+// 选 jsdelivr 的 GitHub 通道（cdn.jsdelivr.net/gh/<repo>@main/...）而不是
+// raw.githubusercontent.com，因为后者国内经常连不上，换了等于把镜像页的问题
+// 变成"国内所有人都看不到图"。
+//
+// 判据刻意只看**链接的书写形式**，不发网络请求：测试必须离线可跑，
+// 且"URL 现在能不能通"是会随时间变化的，不该进单元测试。
+test('D22: README 的图片与站内链接必须是绝对地址（站点相对路径会在镜像页裂）', () => {
+  const readme = readFileSync(join(ROOT, 'README.md'), 'utf8');
+
+  // 收集所有 markdown 链接/图片的目标：![alt](target) 与 [alt](target)
+  const targets = [];
+  const re = /!?\[[^\]]*\]\(([^)\s]+)\)/g;
+  let m;
+  while ((m = re.exec(readme)) !== null) targets.push(m[1]);
+
+  assert.ok(targets.length > 10,
+    'README 里应能解析出十几条链接（当前只解析到 ' + targets.length + ' 条，'
+    + '正则可能已经与实际写法脱节）');
+
+  // ① 不允许出现站点相对路径（既不是 http(s)、也不是页内锚点）
+  const relative = targets.filter((t) => !/^https?:\/\//i.test(t) && !t.startsWith('#'));
+  // ② 唯一豁免：包内确实存在的普通文件（npmjs 会把它当包内文件正确解析）。
+  //    注意 `docs/**` 不能豁免 —— docs 目录不在 npm files 白名单里（见 release-build.ps1
+  //    里那段"有意排除 docs"的说明），所以镜像页永远拿不到它。
+  const ALLOWED = new Set(['LICENSE', 'THIRD-PARTY-NOTICES.md']);
+  const offenders = relative.filter((t) => !ALLOWED.has(t) && !t.startsWith('THIRD-PARTY'));
+
+  assert.deepEqual(offenders, [],
+    '这些 README 链接是站点相对路径，在 npmmirror 镜像页会 404：\n  '
+    + offenders.join('\n  ')
+    + '\n改用绝对地址（图片走 cdn.jsdelivr.net/gh/<repo>@main/...，'
+    + '站内目录走 github.com/<repo>/tree/HEAD/...）');
+
+  // ③ 截图必须真的用绝对地址指过去（否则等于把图删了了事）
+  assert.match(readme, /cdn\.jsdelivr\.net\/gh\/[\w.-]+\/[\w.-]+@[\w.-]+\/docs\/screenshots\//,
+    'README 必须用绝对地址引用设置页截图（cdn.jsdelivr.net/gh/<repo>@<ref>/docs/screenshots/...），'
+    + '否则镜像页看不到它');
+
+  // ④ 反向证明：把图片换回站点相对路径，判据必须报红
+  //    （照搬 D19d/D21 的做法：不能只有"看起来还在"，要能证明它真的会失败）
+  {
+    const mutated = readme.replace(
+      /\]\(https:\/\/cdn\.jsdelivr\.net\/gh\/[^)]*\/docs\/screenshots\/[^)]+\)/,
+      '](docs/screenshots/settings-tts.png)',
+    );
+    assert.notEqual(mutated, readme, 'D22 变异未生效 —— 正则与真实 README 不匹配');
+    const mt = [];
+    const mre = /!?\[[^\]]*\]\(([^)\s]+)\)/g;
+    let mm;
+    while ((mm = mre.exec(mutated)) !== null) mt.push(mm[1]);
+    const mrel = mt.filter((t) => !/^https?:\/\//i.test(t) && !t.startsWith('#')
+      && !ALLOWED.has(t) && !t.startsWith('THIRD-PARTY'));
+    assert.ok(mrel.length > 0,
+      'D22 的判据抓不住"有人把绝对地址改回相对路径"这种情况，等于装饰');
+  }
+});
